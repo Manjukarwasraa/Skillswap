@@ -8,8 +8,7 @@ async function connectDB() {
     });
     console.log('MongoDB Connected');
   } catch (error) {
-    console.log('MongoDB connection failed');
-    console.log(error.message);
+    console.log('MongoDB connection failed:', error.message);
     process.exit(1);
   }
 
@@ -23,10 +22,6 @@ async function connectDB() {
         console.log('Reconnect failed:', err.message);
       });
     }, 5000);
-  });
-
-  mongoose.connection.on('error', function(err) {
-    console.log('MongoDB error:', err.message);
   });
 }
 
