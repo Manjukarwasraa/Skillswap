@@ -1,50 +1,93 @@
 const express = require('express');
 const router = express.Router();
+const path = require('path');
+const fs = require('fs');
 const Assignment = require('../models/Assignment');
 const Submission = require('../models/Submission');
 const Session = require('../models/Session');
 const Booking = require('../models/Booking');
 const checkToken = require('../middleware/auth');
-const { uploadSubmission } = require('../config/upload');
+const { uploadAssignment, uploadSubmission } = require('../config/upload');
 
-// Create assignment — mentor only
-router.post('/', checkToken, async function(req, res) {
+function sameId(a, b) {
+  if (!a || !b) return false;
+  return a.toString() === b.toString();
+}
+
+// ── POST /assignments/upload ──────────────────────────────────────────────────
+// Mentor uploads an assignment file (PDF / DOC / DOCX / PPT / PPTX)
+// Body (multipart/form-data): sessionId, title, deadline, file
+router.post('/upload', checkToken, uploadAssignment.single('file'), async function(req, res) {
   try {
     var sessionId = req.body.sessionId;
+    if (!sessionId) {
+      if (req.file) fs.unlinkSync(path.join(__dirname, '..', 'uploads', req.file.filename));
+      return res.status(400).json({ message: 'sessionId is required' });
+    }
+
     var session = await Session.findById(sessionId);
-    if (!session) return res.status(404).json({ message: 'Session not found' });
-    if (session.mentorId !== req.user.id) return res.status(403).json({ message: 'Only the mentor can create assignments' });
+    if (!session) {
+      if (req.file) fs.unlinkSync(path.join(__dirname, '..', 'uploads', req.file.filename));
+      return res.status(404).json({ message: 'Session not found' });
+    }
+
+    if (!sameId(session.mentorId, req.user.id)) {
+      if (req.file) fs.unlinkSync(path.join(__dirname, '..', 'uploads', req.file.filename));
+      return res.status(403).json({ message: 'Only the session mentor can upload assignments' });
+    }
+
+    if (!req.body.title || !req.body.title.trim()) {
+      if (req.file) fs.unlinkSync(path.join(__dirname, '..', 'uploads', req.file.filename));
+      return res.status(400).json({ message: 'Assignment title is required' });
+    }
+
+    if (!req.body.deadline) {
+      if (req.file) fs.unlinkSync(path.join(__dirname, '..', 'uploads', req.file.filename));
+      return res.status(400).json({ message: 'Deadline is required' });
+    }
+
+    if (!req.file) {
+      return res.status(400).json({ message: 'Assignment file is required (PDF, DOC, DOCX, PPT, PPTX)' });
+    }
+
+    var fileUrl = '/uploads/' + req.file.filename;
+    var fileExt = path.extname(req.file.originalname).toLowerCase();
 
     var assignment = await Assignment.create({
       sessionId: sessionId,
       mentorId: req.user.id,
-      title: req.body.title,
-      description: req.body.description,
-      deadline: new Date(req.body.deadline)
+      title: req.body.title.trim(),
+      description: (req.body.description || '').trim(),
+      deadline: new Date(req.body.deadline),
+      fileUrl: fileUrl,
+      fileName: req.file.originalname,
+      fileType: fileExt
     });
 
     res.status(201).json(assignment);
   } catch (err) {
-    console.error(err);
-    if (err.name === 'ValidationError') {
-      return res.status(400).json({ message: Object.values(err.errors)[0].message });
+    console.error('Assignment upload error:', err.message);
+    if (req.file) {
+      var fp = path.join(__dirname, '..', 'uploads', req.file.filename);
+      if (fs.existsSync(fp)) fs.unlinkSync(fp);
     }
-    res.status(500).json({ message: 'Server error' });
+    res.status(500).json({ message: err.message || 'Upload failed' });
   }
 });
 
-// Get assignments — mentor or approved learner
+// ── GET /assignments/:sessionId ───────────────────────────────────────────────
+// Returns all assignments for a session (mentor or approved learner)
 router.get('/:sessionId', checkToken, async function(req, res) {
   try {
     var sessionId = req.params.sessionId;
     var session = await Session.findById(sessionId);
     if (!session) return res.status(404).json({ message: 'Session not found' });
 
-    var isMentor = session.mentorId === req.user.id;
+    var isMentor = sameId(session.mentorId, req.user.id);
     var booking = await Booking.findOne({ sessionId: sessionId, learnerId: req.user.id, status: 'approved' });
 
     if (!isMentor && !booking) {
-      return res.status(403).json({ message: 'Only enrolled learners can view assignments' });
+      return res.status(403).json({ message: 'Only the session mentor or enrolled learners can view assignments' });
     }
 
     var assignments = await Assignment.find({ sessionId: sessionId }).sort({ deadline: 1 });
@@ -56,9 +99,9 @@ router.get('/:sessionId', checkToken, async function(req, res) {
         var sub = await Submission.findOne({ assignmentId: a._id.toString(), learnerId: req.user.id });
         a.submitted = !!sub;
         a.submissionUrl = sub ? sub.fileUrl : null;
+        a.submissionFileName = sub ? sub.fileName : null;
       } else {
-        var count = await Submission.countDocuments({ assignmentId: a._id.toString() });
-        a.submissionCount = count;
+        a.submissionCount = await Submission.countDocuments({ assignmentId: a._id.toString() });
       }
       result.push(a);
     }
@@ -70,12 +113,23 @@ router.get('/:sessionId', checkToken, async function(req, res) {
   }
 });
 
-// Delete assignment — mentor only
+// ── DELETE /assignments/:id ───────────────────────────────────────────────────
+// Mentor deletes an assignment (also removes the file from disk)
 router.delete('/:id', checkToken, async function(req, res) {
   try {
     var assignment = await Assignment.findById(req.params.id);
     if (!assignment) return res.status(404).json({ message: 'Assignment not found' });
-    if (assignment.mentorId !== req.user.id) return res.status(403).json({ message: 'Not allowed' });
+    if (!sameId(assignment.mentorId, req.user.id)) {
+      return res.status(403).json({ message: 'Only the session mentor can delete assignments' });
+    }
+
+    // Remove uploaded assignment file from disk
+    if (assignment.fileUrl) {
+      var filename = path.basename(assignment.fileUrl);
+      var fp = path.join(__dirname, '..', 'uploads', filename);
+      if (fs.existsSync(fp)) fs.unlinkSync(fp);
+    }
+
     await assignment.deleteOne();
     res.json({ message: 'Assignment deleted' });
   } catch (err) {
@@ -84,45 +138,64 @@ router.delete('/:id', checkToken, async function(req, res) {
   }
 });
 
-// Submit assignment — approved learner only
+// ── POST /assignments/:id/submit ──────────────────────────────────────────────
+// Approved learner submits their work file
 router.post('/:id/submit', checkToken, uploadSubmission.single('file'), async function(req, res) {
   try {
     var assignment = await Assignment.findById(req.params.id);
     if (!assignment) return res.status(404).json({ message: 'Assignment not found' });
 
+    // Mentors cannot submit
+    var session = await Session.findById(assignment.sessionId);
+    if (session && sameId(session.mentorId, req.user.id)) {
+      if (req.file) fs.unlinkSync(path.join(__dirname, '..', 'uploads', req.file.filename));
+      return res.status(403).json({ message: 'Mentors cannot submit assignments' });
+    }
+
     var booking = await Booking.findOne({ sessionId: assignment.sessionId, learnerId: req.user.id, status: 'approved' });
-    if (!booking) return res.status(403).json({ message: 'Only enrolled learners can submit' });
+    if (!booking) {
+      if (req.file) fs.unlinkSync(path.join(__dirname, '..', 'uploads', req.file.filename));
+      return res.status(403).json({ message: 'Only enrolled learners can submit assignments' });
+    }
 
     var existing = await Submission.findOne({ assignmentId: req.params.id, learnerId: req.user.id });
-    if (existing) return res.status(400).json({ message: 'You already submitted this assignment' });
+    if (existing) {
+      if (req.file) fs.unlinkSync(path.join(__dirname, '..', 'uploads', req.file.filename));
+      return res.status(400).json({ message: 'You have already submitted this assignment' });
+    }
 
     if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
-
-    var fileUrl = '/uploads/' + req.file.filename;
 
     var submission = await Submission.create({
       assignmentId: req.params.id,
       sessionId: assignment.sessionId,
       learnerId: req.user.id,
       learnerName: req.user.name,
-      fileUrl: fileUrl,
+      fileUrl: '/uploads/' + req.file.filename,
+      fileName: req.file.originalname,
       publicId: req.file.filename
     });
 
     res.status(201).json(submission);
   } catch (err) {
     console.error('Submission error:', err.message);
+    if (req.file) {
+      var fp = path.join(__dirname, '..', 'uploads', req.file.filename);
+      if (fs.existsSync(fp)) fs.unlinkSync(fp);
+    }
     res.status(500).json({ message: err.message || 'Submission failed' });
   }
 });
 
-// Get submissions — mentor only
+// ── GET /assignments/:id/submissions ─────────────────────────────────────────
+// Mentor views all learner submissions for an assignment
 router.get('/:id/submissions', checkToken, async function(req, res) {
   try {
     var assignment = await Assignment.findById(req.params.id);
     if (!assignment) return res.status(404).json({ message: 'Assignment not found' });
-    if (assignment.mentorId !== req.user.id) return res.status(403).json({ message: 'Not allowed' });
-
+    if (!sameId(assignment.mentorId, req.user.id)) {
+      return res.status(403).json({ message: 'Only the session mentor can view submissions' });
+    }
     var submissions = await Submission.find({ assignmentId: req.params.id }).sort({ createdAt: -1 });
     res.json(submissions);
   } catch (err) {

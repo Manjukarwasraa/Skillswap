@@ -1,27 +1,40 @@
 const express = require('express');
 const router = express.Router();
 const path = require('path');
+const fs = require('fs');
 const Resource = require('../models/Resource');
 const Session = require('../models/Session');
 const Booking = require('../models/Booking');
 const checkToken = require('../middleware/auth');
 const { uploadResource } = require('../config/upload');
 
-// Upload a file resource — mentor only
+function sameId(a, b) {
+  if (!a || !b) return false;
+  return a.toString() === b.toString();
+}
+
+// POST /resources/upload — upload file resource (mentor only)
 router.post('/upload', checkToken, uploadResource.single('file'), async function(req, res) {
   try {
     var sessionId = req.body.sessionId;
     var title = req.body.title;
     var type = req.body.type || 'note';
 
+    if (!sessionId) return res.status(400).json({ message: 'sessionId is required' });
+
     var session = await Session.findById(sessionId);
     if (!session) return res.status(404).json({ message: 'Session not found' });
-    if (session.mentorId !== req.user.id) return res.status(403).json({ message: 'Only the mentor can upload resources' });
+    if (!sameId(session.mentorId, req.user.id)) {
+      // Clean up uploaded file if auth fails
+      if (req.file) {
+        var fp = path.join(__dirname, '..', 'uploads', req.file.filename);
+        if (fs.existsSync(fp)) fs.unlinkSync(fp);
+      }
+      return res.status(403).json({ message: 'Only the session mentor can upload resources' });
+    }
     if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
 
-    // Build accessible URL
     var fileUrl = '/uploads/' + req.file.filename;
-
     var resource = await Resource.create({
       sessionId: sessionId,
       mentorId: req.user.id,
@@ -39,17 +52,19 @@ router.post('/upload', checkToken, uploadResource.single('file'), async function
   }
 });
 
-// Add video link
+// POST /resources/link — add video link (mentor only)
 router.post('/link', checkToken, async function(req, res) {
   try {
     var sessionId = req.body.sessionId;
     var title = req.body.title;
     var url = req.body.url;
 
+    if (!sessionId) return res.status(400).json({ message: 'sessionId is required' });
+    if (!url) return res.status(400).json({ message: 'URL is required' });
+
     var session = await Session.findById(sessionId);
     if (!session) return res.status(404).json({ message: 'Session not found' });
-    if (session.mentorId !== req.user.id) return res.status(403).json({ message: 'Only the mentor can add resources' });
-    if (!url) return res.status(400).json({ message: 'URL is required' });
+    if (!sameId(session.mentorId, req.user.id)) return res.status(403).json({ message: 'Only the session mentor can add resources' });
 
     var resource = await Resource.create({
       sessionId: sessionId,
@@ -67,18 +82,18 @@ router.post('/link', checkToken, async function(req, res) {
   }
 });
 
-// Get resources — mentor or approved learner
+// GET /resources/:sessionId — get resources (mentor or approved learner)
 router.get('/:sessionId', checkToken, async function(req, res) {
   try {
     var sessionId = req.params.sessionId;
     var session = await Session.findById(sessionId);
     if (!session) return res.status(404).json({ message: 'Session not found' });
 
-    var isMentor = session.mentorId === req.user.id;
+    var isMentor = sameId(session.mentorId, req.user.id);
     var booking = await Booking.findOne({ sessionId: sessionId, learnerId: req.user.id, status: 'approved' });
 
     if (!isMentor && !booking) {
-      return res.status(403).json({ message: 'Only enrolled learners can access resources' });
+      return res.status(403).json({ message: 'Only the session mentor or enrolled learners can access resources' });
     }
 
     var resources = await Resource.find({ sessionId: sessionId }).sort({ createdAt: -1 });
@@ -89,17 +104,16 @@ router.get('/:sessionId', checkToken, async function(req, res) {
   }
 });
 
-// Delete resource — mentor only
+// DELETE /resources/:id — delete resource (mentor only)
 router.delete('/:id', checkToken, async function(req, res) {
   try {
     var resource = await Resource.findById(req.params.id);
     if (!resource) return res.status(404).json({ message: 'Resource not found' });
-    if (resource.mentorId !== req.user.id) return res.status(403).json({ message: 'Not allowed' });
+    if (!sameId(resource.mentorId, req.user.id)) return res.status(403).json({ message: 'Only the session mentor can delete resources' });
 
-    // Delete local file if exists
+    // Delete local file if it exists
     if (resource.publicId) {
       var filePath = path.join(__dirname, '..', 'uploads', resource.publicId);
-      var fs = require('fs');
       if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
     }
 

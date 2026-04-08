@@ -26,8 +26,9 @@ export default function EditSession() {
     api.get('/sessions/' + id)
       .then(function(res) {
         var s = res.data;
-        // Check this user is the mentor
-        if (!auth.user || s.mentorId !== auth.user.id) {
+        // Check this user is the mentor — compare as strings
+        var userId = auth.user ? (auth.user.id || (auth.user._id && auth.user._id.toString())) : null;
+        if (!userId || !s.mentorId || s.mentorId.toString() !== userId.toString()) {
           navigate('/dashboard');
           return;
         }

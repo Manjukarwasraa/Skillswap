@@ -47,6 +47,14 @@ const sessionSchema = new mongoose.Schema({
   status: {
     type: String,
     default: 'open'
+  },
+  isCompleted: {
+    type: Boolean,
+    default: false
+  },
+  meetingLink: {
+    type: String,
+    default: ''
   }
 }, { timestamps: true });
 

@@ -2,56 +2,55 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 
-// Create uploads directory if it doesn't exist
+// Ensure uploads directory exists
 var uploadsDir = path.join(__dirname, '..', 'uploads');
 if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
 
-var resourceStorage = multer.diskStorage({
-  destination: function(req, file, cb) {
-    cb(null, uploadsDir);
-  },
-  filename: function(req, file, cb) {
-    var ext = path.extname(file.originalname);
-    cb(null, 'resource_' + Date.now() + ext);
-  }
-});
+// ── Generic disk storage factory ─────────────────────────────────────────────
+function makeStorage(prefix) {
+  return multer.diskStorage({
+    destination: function(req, file, cb) { cb(null, uploadsDir); },
+    filename: function(req, file, cb) {
+      var ext = path.extname(file.originalname);
+      cb(null, prefix + '_' + Date.now() + ext);
+    }
+  });
+}
 
-var submissionStorage = multer.diskStorage({
-  destination: function(req, file, cb) {
-    cb(null, uploadsDir);
-  },
-  filename: function(req, file, cb) {
-    var ext = path.extname(file.originalname);
-    cb(null, 'submission_' + Date.now() + ext);
-  }
-});
-
+// ── Resource upload  (PDF, PPT, PPTX, MP4, MOV, AVI) — 50 MB ────────────────
 var uploadResource = multer({
-  storage: resourceStorage,
-  limits: { fileSize: 50 * 1024 * 1024 }, // 50MB
+  storage: makeStorage('resource'),
+  limits: { fileSize: 50 * 1024 * 1024 },
   fileFilter: function(req, file, cb) {
     var allowed = ['.pdf', '.ppt', '.pptx', '.mp4', '.mov', '.avi'];
     var ext = path.extname(file.originalname).toLowerCase();
-    if (allowed.includes(ext)) {
-      cb(null, true);
-    } else {
-      cb(new Error('Only PDF, PPT, PPTX, MP4, MOV, AVI files are allowed'));
-    }
+    if (allowed.includes(ext)) return cb(null, true);
+    cb(new Error('Allowed types: PDF, PPT, PPTX, MP4, MOV, AVI'));
   }
 });
 
+// ── Assignment upload  (PDF, DOC, DOCX, PPT, PPTX) — 20 MB ──────────────────
+var uploadAssignment = multer({
+  storage: makeStorage('assignment'),
+  limits: { fileSize: 20 * 1024 * 1024 },
+  fileFilter: function(req, file, cb) {
+    var allowed = ['.pdf', '.doc', '.docx', '.ppt', '.pptx'];
+    var ext = path.extname(file.originalname).toLowerCase();
+    if (allowed.includes(ext)) return cb(null, true);
+    cb(new Error('Allowed types: PDF, DOC, DOCX, PPT, PPTX'));
+  }
+});
+
+// ── Submission upload  (PDF, DOC, DOCX, TXT, ZIP) — 20 MB ───────────────────
 var uploadSubmission = multer({
-  storage: submissionStorage,
-  limits: { fileSize: 20 * 1024 * 1024 }, // 20MB
+  storage: makeStorage('submission'),
+  limits: { fileSize: 20 * 1024 * 1024 },
   fileFilter: function(req, file, cb) {
     var allowed = ['.pdf', '.doc', '.docx', '.txt', '.zip'];
     var ext = path.extname(file.originalname).toLowerCase();
-    if (allowed.includes(ext)) {
-      cb(null, true);
-    } else {
-      cb(new Error('Only PDF, DOC, DOCX, TXT, ZIP files are allowed'));
-    }
+    if (allowed.includes(ext)) return cb(null, true);
+    cb(new Error('Allowed types: PDF, DOC, DOCX, TXT, ZIP'));
   }
 });
 
-module.exports = { uploadResource, uploadSubmission };
+module.exports = { uploadResource, uploadAssignment, uploadSubmission };

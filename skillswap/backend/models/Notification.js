@@ -12,7 +12,8 @@ const notificationSchema = new mongoose.Schema({
   },
   type: {
     type: String,
-    default: 'info'
+    default: 'info',
+    enum: ['info', 'reschedule', 'update', 'completed', 'meeting', 'assignment', 'approval']
   },
   read: {
     type: Boolean,
