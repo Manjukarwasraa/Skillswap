@@ -22,7 +22,7 @@ const app = express();
 const server = http.createServer(app);
 
 const FRONTEND_URL =
-  "https://skillswap2-4kvon5wxv-manjukarwasraas-projects.vercel.app";
+  "https://skillswap2-8lrim1o6e-manjukarwasraas-projects.vercel.app";
 
 //  Socket.IO setup (FIXED)
 const io = new Server(server, {
