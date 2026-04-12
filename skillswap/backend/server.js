@@ -25,7 +25,10 @@ const io = new Server(server, {
 });
 
 app.use(cors({
-  origin: ["http://localhost:3000"],
+  origin: [
+    "http://localhost:3000", 
+    "skillswap2-4kvon5wxv-manjukarwasraas-projects.vercel.app"
+  ],
   credentials: true
 }));
 app.use(express.json());
