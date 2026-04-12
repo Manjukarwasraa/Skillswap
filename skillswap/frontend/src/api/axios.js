@@ -1,7 +1,7 @@
 import axios from 'axios';
 
 var api = axios.create({
-  baseURL: 'https://skillswap-final-zuv6.onrender.com/api'
+  baseURL: 'https://skillswap-backend-adcm.onrender.com/api'
 });
 
 api.interceptors.request.use(function(config) {
